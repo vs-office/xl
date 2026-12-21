@@ -36,6 +36,7 @@ function mkShell(provider: ShellProvider, hdr: number, sel?: GridSelection): Tes
         o: { headerRows: () => hdr },
         _tasks: {},
         _colCache: new Map(),
+        _sortCache: null,
         loading: false,
         _order: null,
         msgs: [],
@@ -351,6 +352,46 @@ test('mergeSortGen and radixRows are stable and correct', () => {
         }
         assert.ok(le);
     }
+});
+
+test('sort cache is reused when flipping sort direction', async () => {
+    const p = csvProvider('k,v\nb,2\na,1\nc,3\n,4\n');
+    let calls = 0;
+    const orig = p.sortKeyColumn.bind(p);
+    p.sortKeyColumn = function* (c: number) {
+        calls++;
+        return yield* orig(c);
+    };
+    const sh = mkShell(p, 1);
+    sh.sortBy(0, 1);
+    await waitFor(() => !sh.busy());
+    assert.equal(calls, 1);
+    assert.deepEqual(orderOf(sh), [0, 2, 1, 3, 4]); // blanks last
+    sh.sortBy(0, -1);
+    await waitFor(() => !sh.busy());
+    assert.equal(calls, 1); // cache hit!
+    assert.deepEqual(orderOf(sh), [0, 3, 1, 2, 4]); // blanks still last
+});
+
+test('_goto supports row numbers and #header lookup', () => {
+    const p = csvProvider('id,name,price\n1,a,10\n2,b,20\n3,c,30\n');
+    let got: [number, number, number, number] | null = null;
+    const sh = mkShell(p, 1);
+    Object.assign(sh.grid, {
+        select(r1: number, c1: number, r2: number, c2: number) {
+            got = [r1, c1, r2, c2];
+        },
+        scrollTo() {}
+    });
+    assert.equal(sh._goto(':3'), true);
+    assert.deepEqual(got, [2, 0, 2, 0]);
+    assert.equal(sh._goto('999'), true);
+    assert.deepEqual(got, [3, 0, 3, 0]);
+    assert.equal(sh._goto('#price'), true);
+    assert.deepEqual(got, [0, 2, 0, 2]);
+    assert.equal(sh._goto('#nope'), false);
+    assert.equal(sh._goto('B2'), true);
+    assert.deepEqual(got, [1, 1, 1, 1]);
 });
 
 test('runTask slices work, reports progress and can be cancelled', async () => {

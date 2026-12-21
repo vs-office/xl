@@ -651,6 +651,38 @@ function toMarkdown(rows: readonly (readonly CellValue[])[]): string {
     return out.join('\n');
 }
 
+function toJson(rows: readonly (readonly CellValue[])[], hasHeaders?: boolean): string {
+    if (!rows.length) return '[]';
+    if (hasHeaders && rows.length >= 2) {
+        const hdr = rows[0].map((v, i) => {
+            const s = String(v ?? '').trim();
+            return s || 'col' + (i + 1);
+        });
+        const seen = new Map<string, number>();
+        const keys = hdr.map(k => {
+            const n = seen.get(k) ?? 0;
+            seen.set(k, n + 1);
+            return n ? k + '_' + (n + 1) : k;
+        });
+        const out: Record<string, string | number | boolean | null>[] = [];
+        for (let r = 1; r < rows.length; r++) {
+            const row = rows[r];
+            const obj: Record<string, string | number | boolean | null> = {};
+            for (let c = 0; c < keys.length; c++) {
+                const v = row[c];
+                obj[keys[c]] = v === undefined ? null : v;
+            }
+            out.push(obj);
+        }
+        return JSON.stringify(out, null, 2);
+    }
+    return JSON.stringify(
+        rows.map(r => r.map(v => (v === undefined ? null : v))),
+        null,
+        2
+    );
+}
+
 // Series detection for fill: returns step if all numbers evenly spaced.
 function fillSeries(values: readonly CellValue[]): FillSeries | null {
     const nums = values.map(v => (v !== '' && isFinite(Number(v)) ? Number(v) : NaN));
@@ -1057,6 +1089,7 @@ const GridCore = {
     decodeDelimited,
     decodeClipboard,
     toMarkdown,
+    toJson,
     fillSeries,
     fmtNum,
     WidthCache,

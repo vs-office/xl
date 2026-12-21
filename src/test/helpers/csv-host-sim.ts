@@ -267,6 +267,9 @@ export class FakeShell {
     grid = new FakeGrid();
     bar = { insertBefore() {} };
     btnClear = {};
+    btnMd = {};
+    status = { insertBefore() {} };
+    zoomBox = {};
     provider: CsvProvider | null = null;
     loading = false;
     constructor(o: ShellOptions) {
@@ -371,7 +374,12 @@ export function makeWebview(text: string, eol?: number, optsOver?: Record<string
     });
     g.document = {
         getElementById: () => ({}),
-        createElement: () => ({ addEventListener() {}, style: {} })
+        createElement: () => ({
+            addEventListener() {},
+            append() {},
+            classList: { toggle() {} },
+            style: {}
+        })
     };
     function deliver(m: HostMessage): void {
         for (const f of msgL) f({ data: m });

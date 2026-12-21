@@ -82,7 +82,13 @@ export interface LineEditsMessage {
     lineEdits: LineEdit[];
     version: number | null;
 }
-export type PageMessage = RequestRefreshMessage | SaveStateMessage | SeparatorMessage | LineEditsMessage;
+export interface OpenRawMessage {
+    openRaw: true;
+    line?: number;
+    split?: boolean;
+}
+export type PageMessage =
+    RequestRefreshMessage | SaveStateMessage | SeparatorMessage | LineEditsMessage | OpenRawMessage;
 
 /** Test seam: builds the Shell for the page. */
 export type CreateShell = (app: HTMLElement, o: ShellOptions) => Shell;
@@ -117,7 +123,7 @@ export interface LoadJob {
     lastInv: number;
     prev: ShellViewState | null;
     prevProvider: CsvProvider | null;
-    state0: string | null;
+    state0: ShellViewState | null;
     version?: number | undefined;
     reapply?: boolean;
     vs?: ShellViewStateInput | null;
@@ -179,6 +185,17 @@ function isSavedState(v: unknown, version: string): v is SavedState {
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;
+const measureCache = new Map<string, number>();
+const MEASURE_CACHE_CAP = 4096;
+
+function sameViewState(a: ShellViewState | null, b: ShellViewState | null): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    if (a.zoom !== b.zoom || a.scroll.top !== b.scroll.top || a.scroll.left !== b.scroll.left) return false;
+    if (a.active === b.active) return true;
+    if (!a.active || !b.active) return false;
+    return a.active.r === b.active.r && a.active.c === b.active.c;
+}
 
 // createShell is a seam for tests, which drive the page without a DOM
 export function initPage(
@@ -214,6 +231,8 @@ export function initPage(
     }
 
     function measure(text: string): number {
+        const hit = measureCache.get(text);
+        if (hit !== undefined) return hit;
         let c = measureCtx;
         if (!c) {
             c = document.createElement('canvas').getContext('2d');
@@ -221,7 +240,12 @@ export function initPage(
             measureCtx = c;
             c.font = '13px system-ui';
         }
-        return c.measureText(text).width;
+        const w = c.measureText(text).width;
+        if (text.length <= 200) {
+            if (measureCache.size >= MEASURE_CACHE_CAP) measureCache.clear();
+            measureCache.set(text, w);
+        }
+        return w;
     }
 
     const shell: Shell = createShell(app, {
@@ -248,6 +272,103 @@ export function initPage(
         shell.bar.insertBefore(add, shell.btnClear);
         shell.grid.on('contextmenu', onRowMenu);
     }
+
+    // Raw text switch button: opens the CSV in VS Code's text editor at the exact active row (Shift/Alt = split beside).
+    const btnRaw = document.createElement('button');
+    btnRaw.className = 'ox-btn ox-tog';
+    btnRaw.textContent = 'Raw';
+    btnRaw.title = 'Open as raw text at active row (Shift+Click: split beside)';
+    btnRaw.addEventListener('click', function (ev) {
+        let line = 0;
+        const s = shell.grid.getSelection();
+        if (s && s.active && provider) {
+            const sr = s.active.sr !== undefined && s.active.sr !== null ? s.active.sr : s.active.r;
+            line = provider.getSourceRange(sr).start;
+        }
+        sendMessage({ openRaw: true, line: line, split: ev.shiftKey || ev.altKey });
+    });
+    shell.bar.insertBefore(btnRaw, shell.btnMd);
+
+    // Live per-tab CSV option pills in the status bar (re-parses cached buffer without host round-trip).
+    let rawBuf: Uint8Array | null = null;
+    let rawLen = 0;
+    const pills = document.createElement('span');
+    pills.className = 'ox-pills';
+    const sepList = [',', ';', '\t', '|'];
+    const sepLabel = function (s: string): string {
+        return s === '\t' ? '\\t' : s;
+    };
+    const pillSep = document.createElement('button');
+    pillSep.className = 'ox-btn ox-pill';
+    pillSep.title = 'Cycle CSV separator for this tab';
+    const pillHdr = document.createElement('button');
+    pillHdr.className = 'ox-btn ox-pill';
+    pillHdr.title = 'Toggle first row as frozen header';
+    const pillFmt = document.createElement('button');
+    pillFmt.className = 'ox-btn ox-pill';
+    pillFmt.title = 'Toggle raw vs formatted numeric values';
+    const pillLn = document.createElement('button');
+    pillLn.className = 'ox-btn ox-pill';
+    pillLn.title = 'Cycle line numbers (none / ordinal / source)';
+    function syncPills(): void {
+        pillSep.textContent = 'Sep: ' + sepLabel(options.separator);
+        pillHdr.textContent = options.hasHeaders ? 'Hdr' : 'No Hdr';
+        pillHdr.classList.toggle('on', options.hasHeaders);
+        pillFmt.textContent = options.formatValues === 'never' ? 'Raw' : 'Fmt';
+        pillFmt.classList.toggle('on', options.formatValues === 'never');
+        pillLn.textContent =
+            options.lineNumbers === 'source' ? '#src' : options.lineNumbers === 'ordinal' ? '#row' : '#off';
+    }
+    function reparseFromCache(): void {
+        if (transferring || shell.loading) return;
+        if (!rawBuf) {
+            sendMessage({ refresh: true });
+            return;
+        }
+        const j = beginLoad(rawLen, null);
+        j.version = docVersion === null ? undefined : docVersion;
+        j.buf = rawBuf;
+        j.filled = rawLen;
+        j.expected = rawLen;
+        finishLoad(j);
+    }
+    pillSep.addEventListener('click', function () {
+        const idx = sepList.indexOf(options.separator);
+        options.separator = sepList[(idx + 1) % sepList.length];
+        syncPills();
+        sendMessage({ separator: options.separator });
+        reparseFromCache();
+    });
+    pillHdr.addEventListener('click', function () {
+        options.hasHeaders = !options.hasHeaders;
+        syncPills();
+        reparseFromCache();
+    });
+    pillFmt.addEventListener('click', function () {
+        options.formatValues = options.formatValues === 'never' ? 'always' : 'never';
+        syncPills();
+        if (provider) {
+            provider.formatValues = options.formatValues;
+            provider._cache.clear();
+            shell.grid.invalidate();
+            shell.grid.refresh();
+            shell._updateAll();
+        }
+    });
+    pillLn.addEventListener('click', function () {
+        const modes: LineNumbersMode[] = ['none', 'ordinal', 'source'];
+        options.lineNumbers = modes[(modes.indexOf(options.lineNumbers) + 1) % modes.length];
+        syncPills();
+        if (provider) {
+            provider.lineNumbers = options.lineNumbers;
+            shell.grid.invalidate();
+            shell.grid.refresh();
+            shell._updateAll();
+        }
+    });
+    pills.append(pillSep, pillHdr, pillFmt, pillLn);
+    syncPills();
+    shell.status.insertBefore(pills, shell.zoomBox);
 
     function sourceRows(view: { ranges: { r1: number; r2: number }[] }): number[] {
         const order = shell._order,
@@ -295,6 +416,7 @@ export function initPage(
 
     function post(edits: LineEdit[]): void {
         if (!edits.length) return;
+        rawBuf = null;
         // an empty or comment-only file has no header line (-1): clamp so the host never sees negative lines
         const clean = edits.map(function (e) {
             const s = Math.max(0, e.start | 0);
@@ -489,7 +611,7 @@ export function initPage(
         }
         const vs = j.prev || (saved && isViewStateInput(saved.view) ? saved.view : null) || null;
         shell.applyViewState(vs);
-        j.state0 = JSON.stringify(shell.getViewState());
+        j.state0 = shell.getViewState();
         j.vs = vs;
     }
 
@@ -537,8 +659,10 @@ export function initPage(
         if (j.reapply) {
             autosize();
             shell.grid.invalidate();
-            if (j.vs && JSON.stringify(shell.getViewState()) === j.state0) shell.applyViewState(j.vs);
+            if (j.vs && sameViewState(shell.getViewState(), j.state0)) shell.applyViewState(j.vs);
         }
+        rawBuf = j.buf;
+        rawLen = j.filled;
         status(j, true);
         job = null;
     }

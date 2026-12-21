@@ -215,6 +215,24 @@ body {
     gap: 2px;
     flex: 0 0 auto;
 }
+.ox-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+}
+.ox-pill {
+    padding: 0 5px;
+    font-size: 11px;
+    color: inherit;
+    opacity: 0.9;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.ox-pill.on {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.45);
+    opacity: 1;
+}
 .ox-zoom .ox-btn {
     padding: 0 6px;
     color: inherit;
