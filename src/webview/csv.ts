@@ -88,11 +88,7 @@ export interface OpenRawMessage {
     split?: boolean;
 }
 export type PageMessage =
-    | RequestRefreshMessage
-    | SaveStateMessage
-    | SeparatorMessage
-    | LineEditsMessage
-    | OpenRawMessage;
+    RequestRefreshMessage | SaveStateMessage | SeparatorMessage | LineEditsMessage | OpenRawMessage;
 
 /** Test seam: builds the Shell for the page. */
 export type CreateShell = (app: HTMLElement, o: ShellOptions) => Shell;

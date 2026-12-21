@@ -176,6 +176,7 @@ export interface GridCopyEvent {
     text: string;
     cut: boolean;
     markdown?: boolean;
+    json?: boolean;
 }
 export interface GridCopyProgressEvent {
     rows: number;

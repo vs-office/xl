@@ -117,7 +117,8 @@ export default class CsvDocumentView extends BaseDocumentView {
                 if (!isRecord(e) || !e.openRaw) {
                     return;
                 }
-                const line = typeof e.line === 'number' && Number.isFinite(e.line) ? Math.max(0, Math.floor(e.line)) : 0;
+                const line =
+                    typeof e.line === 'number' && Number.isFinite(e.line) ? Math.max(0, Math.floor(e.line)) : 0;
                 const split = e.split === true;
                 void this.openRaw(line, split);
             },
@@ -150,8 +151,8 @@ export default class CsvDocumentView extends BaseDocumentView {
             const targetLine = Math.max(0, Math.min(Math.max(0, doc.lineCount - 1), line));
             const pos = new Range(targetLine, 0, targetLine, 0);
             const sel = new Selection(targetLine, 0, targetLine, 0);
-            await window.showTextDocument(doc, {
-                viewColumn: split ? ViewColumn.Beside : this.panel.viewColumn,
+            await window.showTextDocument(doc.uri, {
+                viewColumn: split ? ViewColumn.Beside : (this.panel.viewColumn ?? ViewColumn.One),
                 selection: sel,
                 preview: false
             });

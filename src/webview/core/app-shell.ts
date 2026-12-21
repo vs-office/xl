@@ -943,7 +943,10 @@ class Shell {
             const hdrRows = this._hdr();
             for (let c = 0; c < p.colCount; c++) {
                 const name = p.colName ? p.colName(c) : colName(c);
-                const clean = name.replace(/\s*[▲▼▾*]+$/, '').trim().toLowerCase();
+                const clean = name
+                    .replace(/\s*[▲▼▾*]+$/, '')
+                    .trim()
+                    .toLowerCase();
                 const hdrText = hdrRows > 0 ? (p.getRaw(0, c) || '').trim().toLowerCase() : '';
                 if (clean === target || hdrText === target) {
                     const s = this.grid.getSelection();
