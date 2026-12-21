@@ -2,7 +2,7 @@
   "name": "xlv",
   "displayName": "xlv",
   "description": "View and edit CSV, TSV and XLSX files in VS Code.",
-  "version": "2026.1.0",
+  "version": "2026.1.1",
   "publisher": "vs-office",
   "icon": "img/icon.png",
   "license": "SEE LICENSE IN LICENSE",

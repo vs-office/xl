@@ -176,3 +176,31 @@ test('toMarkdown escapes and handles ragged/large input', () => {
     const big = Array.from({ length: 300000 }, () => ['x']);
     assert.ok(G.toMarkdown(big).length > 0);
 });
+
+test('toJson handles headers, duplicate headers, and plain rows', () => {
+    assert.equal(G.toJson([]), '[]');
+    assert.deepEqual(
+        JSON.parse(
+            G.toJson(
+                [
+                    ['name', 'val', 'val', ''],
+                    ['a', 1, 'x', undefined]
+                ],
+                true
+            )
+        ),
+        [{ name: 'a', val: 1, val_2: 'x', col4: null }]
+    );
+    assert.deepEqual(
+        JSON.parse(
+            G.toJson([
+                ['a', 1],
+                ['b', undefined]
+            ])
+        ),
+        [
+            ['a', 1],
+            ['b', null]
+        ]
+    );
+});

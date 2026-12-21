@@ -80,6 +80,7 @@ export interface ScannedColumn extends ColumnIds {
 export interface ShellProvider extends GridProvider {
     /** the Shell wraps colName once to append sort / filter markers; a provider's own colName must return a string */
     colName?(c: number): string;
+    rowHeaderText?(r: number): string;
     _shellColName?: boolean | undefined;
     /** true while the file is still loading (sort and filter are disabled) */
     readonly partial?: boolean | undefined;
@@ -163,6 +164,15 @@ interface FindBar {
     mc: HTMLButtonElement;
     wc: HTMLButtonElement;
     close: HTMLButtonElement;
+}
+interface SortCacheEntry {
+    c: number;
+    ver: number;
+    rowCount: number;
+    cat: Uint8Array;
+    /** ascending order-preserving uint64 hi/lo (with string ranks already resolved into lo) */
+    hi: Uint32Array;
+    lo: Uint32Array;
 }
 interface ColCacheEntry {
     ver: number;
@@ -439,6 +449,7 @@ interface ShellDom {
     fxExpand: HTMLButtonElement;
     fxBox: HTMLDivElement;
     btnFind: HTMLButtonElement;
+    btnMd: HTMLButtonElement;
     btnClear: HTMLButtonElement;
     gridWrap: HTMLDivElement;
     gridHost: HTMLDivElement;
@@ -468,6 +479,7 @@ class Shell {
     fxExpand: HTMLButtonElement;
     fxBox: HTMLDivElement;
     btnFind: HTMLButtonElement;
+    btnMd: HTMLButtonElement;
     btnClear: HTMLButtonElement;
     gridWrap: HTMLDivElement;
     gridHost: HTMLDivElement;
@@ -484,6 +496,7 @@ class Shell {
     _order: Int32Array | null | undefined;
     _tasks: { [name: string]: Task | undefined };
     _colCache: Map<string, ColCacheEntry>;
+    _sortCache: SortCacheEntry | null;
     _statKey: string | null;
     _statText0: string | undefined;
     _statT: TimerHandle | undefined;
@@ -500,6 +513,7 @@ class Shell {
         this.loading = false;
         this._tasks = {};
         this._colCache = new Map();
+        this._sortCache = null;
         this._statKey = null;
         const dom = this._build();
         this.bar = dom.bar;
@@ -509,6 +523,7 @@ class Shell {
         this.fxExpand = dom.fxExpand;
         this.fxBox = dom.fxBox;
         this.btnFind = dom.btnFind;
+        this.btnMd = dom.btnMd;
         this.btnClear = dom.btnClear;
         this.gridWrap = dom.gridWrap;
         this.gridHost = dom.gridHost;
@@ -543,12 +558,14 @@ class Shell {
         fxExpand.style.display = 'none';
         const fxBox = h('div', 'ox-fxbox');
         fxBox.append(formula, fxExpand);
+        const btnMd = h('button', 'ox-btn ox-tog', 'MD');
+        btnMd.title = 'Copy selection as Markdown table';
         const btnFind = h('button', 'ox-btn');
         btnFind.title = 'Find (Ctrl+F)';
         btnFind.appendChild(icon('M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM11 11l3.5 3.5'));
         const btnClear = h('button', 'ox-btn ox-clear', 'Clear sort & filter');
         btnClear.style.display = 'none';
-        bar.append(nameBox, fx, fxBox, btnClear, btnFind);
+        bar.append(nameBox, fx, fxBox, btnClear, btnMd, btnFind);
 
         const gridWrap = h('div', 'ox-grid');
         const gridHost = h('div');
@@ -576,6 +593,7 @@ class Shell {
             fxExpand,
             fxBox,
             btnFind,
+            btnMd,
             btnClear,
             gridWrap,
             gridHost,
@@ -620,6 +638,7 @@ class Shell {
         g.on('select', e => this._onSelect(e));
         g.on('edit', e => {
             this._colCache.clear();
+            this._sortCache = null;
             this._statKey = null;
             if (this.o.onEdit) this.o.onEdit(e.edits, e.source);
         });
@@ -658,6 +677,10 @@ class Shell {
             g.setZoom(g.getZoom() * 1.15);
         });
         this.zVal.addEventListener('click', () => g.setZoom(1));
+        this.btnMd.addEventListener('click', () => {
+            g.copyAsMarkdown();
+            this.setMessage('Copied selection as Markdown');
+        });
         this.btnFind.addEventListener('click', () => this.openFind());
         this.btnClear.addEventListener('click', () => this.clearView());
 
@@ -760,6 +783,7 @@ class Shell {
         this.provider = p;
         this._order = null;
         this._colCache.clear();
+        this._sortCache = null;
         this._statKey = null;
         this._closePopup();
         this.view = { sort: null, filters: new Map() };
@@ -836,6 +860,7 @@ class Shell {
     }
     _updateAll(): void {
         this._colCache.clear();
+        this._sortCache = null;
         this._statKey = null;
         this._updateName();
         this._updateFormula();
@@ -901,6 +926,35 @@ class Shell {
     _goto(text: unknown): boolean {
         const t = String(text).trim();
         if (!t) return false;
+        const p = this.provider;
+        // Text-editor style row jump: ":123" or "123"
+        const lnMatch = /^:?(\d+)$/.exec(t);
+        if (lnMatch && p) {
+            const r = Math.max(0, Math.min(p.rowCount - 1, Number(lnMatch[1]) - 1));
+            const s = this.grid.getSelection();
+            const c = s && s.active ? s.active.c : 0;
+            this.grid.select(r, c, r, c);
+            this.grid.scrollTo(r, c);
+            return true;
+        }
+        // Jump to column by header name: "#column_name"
+        if (t.startsWith('#') && t.length > 1 && p) {
+            const target = t.slice(1).trim().toLowerCase();
+            const hdrRows = this._hdr();
+            for (let c = 0; c < p.colCount; c++) {
+                const name = p.colName ? p.colName(c) : colName(c);
+                const clean = name.replace(/\s*[▲▼▾*]+$/, '').trim().toLowerCase();
+                const hdrText = hdrRows > 0 ? (p.getRaw(0, c) || '').trim().toLowerCase() : '';
+                if (clean === target || hdrText === target) {
+                    const s = this.grid.getSelection();
+                    const r = s && s.active ? s.active.r : 0;
+                    this.grid.select(r, c, r, c);
+                    this.grid.scrollTo(r, c);
+                    return true;
+                }
+            }
+            return false;
+        }
         const ref = parseRef(t);
         const rg = parseRange(t) || (ref && { r1: ref.r, c1: ref.c, r2: ref.r, c2: ref.c });
         if (!rg) return false;
@@ -927,8 +981,15 @@ class Shell {
         const single = s.ranges.length === 1 && s.ranges[0].r1 === s.ranges[0].r2 && s.ranges[0].c1 === s.ranges[0].c2;
         if (single) {
             this._cancel('stats');
-            this.stats.textContent = '';
             this._statKey = null;
+            if (s.active) {
+                const sr = srcRow(s.active);
+                const srcLn = p.rowHeaderText ? p.rowHeaderText(sr) : '';
+                const ln = srcLn && /^\d+$/.test(srcLn) ? srcLn : String(sr + 1);
+                this.stats.textContent = 'Ln ' + ln + ', Col ' + (s.active.c + 1);
+            } else {
+                this.stats.textContent = '';
+            }
             return;
         }
         if (dragging) return; // the grid sends a final select with dragging:false
@@ -1254,28 +1315,39 @@ class Shell {
     }
 
     *_sortRows(rows: Int32Array, c: number, dir: number): Generator<number, Int32Array, undefined> {
-        const keys = yield* this._sortKeys(c),
-            cat = keys.cat,
-            hi = keys.hi,
-            lo = keys.lo,
-            strs = keys.strs;
-        if (strs.length) {
-            const idx = new Int32Array(strs.length);
-            for (let i = 0; i < idx.length; i++) idx[i] = i;
-            yield* mergeSortGen(idx, (a, b) => strs[a] < strs[b]);
-            const rank = new Int32Array(idx.length);
-            let rk = 0;
-            for (let i = 0; i < idx.length; i++) {
-                if (i && strs[idx[i]] !== strs[idx[i - 1]]) rk = i;
-                rank[idx[i]] = rk;
+        const p = this._need();
+        const ver = p.dataVersion === undefined ? -1 : p.dataVersion;
+        let cache = this._sortCache;
+        if (!cache || cache.c !== c || cache.ver !== ver || cache.rowCount !== p.rowCount) {
+            const keys = yield* this._sortKeys(c),
+                cat = keys.cat,
+                hi = keys.hi,
+                lo = keys.lo,
+                strs = keys.strs;
+            if (strs.length) {
+                const idx = new Int32Array(strs.length);
+                for (let i = 0; i < idx.length; i++) idx[i] = i;
+                yield* mergeSortGen(idx, (a, b) => strs[a] < strs[b]);
+                const rank = new Int32Array(idx.length);
+                let rk = 0;
+                for (let i = 0; i < idx.length; i++) {
+                    if (i && strs[idx[i]] !== strs[idx[i - 1]]) rk = i;
+                    rank[idx[i]] = rk;
+                }
+                for (let i = 0; i < p.rowCount; i++) {
+                    if (cat[i] === 1) lo[i] = rank[lo[i]];
+                    if ((i & 0x3ffff) === 0x3ffff) yield 0.7;
+                }
             }
-            for (let i = 0; i < rows.length; i++) {
-                const r = rows[i];
-                if (cat[r] === 1) lo[r] = rank[lo[r]];
-                if ((i & 0x3ffff) === 0x3ffff) yield 0.7;
-            }
+            cache = { c, ver, rowCount: p.rowCount, cat, hi, lo };
+            this._sortCache = cache;
         }
+        const { cat, hi: baseHi, lo: baseLo } = cache;
+        let hi = baseHi,
+            lo = baseLo;
         if (dir < 0) {
+            hi = new Uint32Array(baseHi);
+            lo = new Uint32Array(baseLo);
             for (let i = 0; i < rows.length; i++) {
                 const r = rows[i];
                 if (cat[r] !== 2) {

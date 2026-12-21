@@ -1,6 +1,6 @@
 'use strict';
-import type { WebviewPanel, ExtensionContext, ViewColumn, TextDocument } from 'vscode';
-import { window, workspace, WorkspaceEdit, EndOfLine, Range } from 'vscode';
+import type { WebviewPanel, ExtensionContext, TextDocument } from 'vscode';
+import { window, workspace, WorkspaceEdit, EndOfLine, Range, Selection, ViewColumn } from 'vscode';
 import type { URI } from 'vscode-uri';
 import BaseDocumentView from '../common/baseDocumentView';
 import type { LineEdit } from './csvLineEdits';
@@ -112,6 +112,18 @@ export default class CsvDocumentView extends BaseDocumentView {
 
     public override initialize() {
         super.initialize();
+        this.webview.onDidReceiveMessage(
+            (e: unknown) => {
+                if (!isRecord(e) || !e.openRaw) {
+                    return;
+                }
+                const line = typeof e.line === 'number' && Number.isFinite(e.line) ? Math.max(0, Math.floor(e.line)) : 0;
+                const split = e.split === true;
+                void this.openRaw(line, split);
+            },
+            this,
+            this._disposables
+        );
         workspace.onDidChangeTextDocument(
             e => {
                 if (this._disposed || e.document.uri.toString() !== this.uri.toString()) {
@@ -130,6 +142,26 @@ export default class CsvDocumentView extends BaseDocumentView {
             this,
             this._disposables
         );
+    }
+
+    public async openRaw(line: number = 0, split: boolean = false): Promise<void> {
+        try {
+            const doc = await workspace.openTextDocument(this.uri);
+            const targetLine = Math.max(0, Math.min(Math.max(0, doc.lineCount - 1), line));
+            const pos = new Range(targetLine, 0, targetLine, 0);
+            const sel = new Selection(targetLine, 0, targetLine, 0);
+            await window.showTextDocument(doc, {
+                viewColumn: split ? ViewColumn.Beside : this.panel.viewColumn,
+                selection: sel,
+                preview: false
+            });
+            const ed = window.activeTextEditor;
+            if (ed && ed.document.uri.toString() === this.uri.toString()) {
+                ed.revealRange(pos);
+            }
+        } catch (reason) {
+            void window.showInformationMessage(errorMessage(reason));
+        }
     }
 
     public enableEditing(document: TextDocument) {

@@ -3875,6 +3875,15 @@ class Grid {
         this._writeClipboard(text);
         this.emit('copy', { text, cut: false, markdown: true });
     }
+    copyAsJson() {
+        const rg = this._copyRange();
+        if (this._tooLarge(rg)) return;
+        const rows = this._grab(rg).rows;
+        const hasHeaders = rows.length >= 2 && rg.r1 === 0 && (this.provider.frozenRows ?? 0) > 0;
+        const text = C.toJson(rows, hasHeaders);
+        this._writeClipboard(text);
+        this.emit('copy', { text, cut: false, json: true });
+    }
 
     // ---------- context menu ----------
     _ctxDown(e: MouseEvent): void {
@@ -3931,7 +3940,8 @@ class Grid {
                 '',
                 () => this.autosizeColumn(h.zone === 'cell' || h.zone === 'colhdr' ? h.c : this.active.c)
             ],
-            ['Copy as Markdown table', '', () => this.copyAsMarkdown()]
+            ['Copy as Markdown table', '', () => this.copyAsMarkdown()],
+            ['Copy as JSON', '', () => this.copyAsJson()]
         ];
         this._showMenu(items, e.clientX, e.clientY);
     }
